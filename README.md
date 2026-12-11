@@ -2,21 +2,18 @@
 
 ## EstateHub Elite
 
-A premium real-estate discovery interface with a Next.js frontend and an Express API. The current workspace includes sample in-memory marketplace endpoints and a Prisma/PostgreSQL schema foundation.
+A premium real-estate discovery interface with a Next.js frontend and an Express API backed by Prisma and PostgreSQL.
 
-> **Implementation status:** this is a development-stage application, not a production-ready marketplace. The Express routes currently use in-memory arrays and maps; they do not persist data through Prisma. PostgreSQL, payments, image storage, maps, notifications, and CI/CD are not configured. See [Project Overview](documentation/PROJECT_OVERVIEW.md) for verified scope and known limitations.
+> **Implementation status:** this is still a development-stage application, not a production-ready marketplace. Database persistence, account security, property search, favourites, comparisons, enquiries, visits, notifications, and core admin workflows are implemented, but this workspace has no configured `backend/.env` database URL. Data endpoints return HTTP 503 until PostgreSQL is configured and the migration is applied. Payments, cloud media storage/uploads, SMS/WhatsApp, OpenAPI/Swagger, and production infrastructure remain unconfigured or incomplete.
 
 ## Features currently present
 
-- Cinematic responsive homepage and featured project presentation.
-- Property search results with basic city, locality, transaction type, category, BHK and price filters.
-- Property details and enquiry form.
-- Registration, login and token refresh endpoints.
-- Owner/agent property submission endpoint.
-- Enquiry and visit request endpoints.
-- Prisma schema covering users, listings, locations, favourites, enquiries, visits, plans, payments and related records.
-
-The UI includes sample property content. Some visible controls are presentation-only or route to endpoints that are not implemented; do not rely on them as completed business workflows.
+- Responsive property discovery and database-backed property search.
+- Email-verified customer registration, login, refresh sessions, logout, and password reset/change flows.
+- Customer profile, saved properties, comparisons, enquiries, visit requests, and in-app notifications.
+- Owner/agent property submission, owner-scoped edits, and admin approval/featured-listing workflows.
+- Admin summaries, user suspension/role management, enquiry and visit management, and contact-message review.
+- PostgreSQL schema, generated initial migration, and environment-driven super-admin bootstrap.
 
 ## Technology
 
@@ -25,7 +22,7 @@ The UI includes sample property content. Some visible controls are presentation-
 | Frontend | Next.js 16 App Router, React 19, TypeScript, Tailwind CSS 4 |
 | Backend | Node.js, Express 5, TypeScript |
 | Validation / auth | Zod, bcryptjs, JWT |
-| Data layer | Prisma 6 schema, PostgreSQL provider (routes currently use in-memory data) |
+| Data layer | Prisma 6, PostgreSQL |
 | UI dependencies | Lucide React, Framer Motion, React Hook Form, TanStack Query (not all are used in current pages) |
 | Payment | Razorpay dependency present; endpoints return not-implemented responses |
 
@@ -35,9 +32,8 @@ The UI includes sample property content. Some visible controls are presentation-
 flowchart LR
   Browser[Browser] --> Web[Next.js frontend]
   Web -->|HTTP JSON| API[Express REST API]
-  API --> RAM[(In-memory development data)]
-  Schema[Prisma schema] -. configured for future persistence .-> DB[(PostgreSQL)]
-  API -. not currently integrated .-> DB
+  API --> ORM[Prisma]
+  ORM --> DB[(PostgreSQL)]
   API -. not configured .-> Payments[Razorpay]
   API -. not configured .-> Storage[Image storage]
 ```
@@ -85,7 +81,7 @@ npm install
 npm run dev
 ```
 
-The frontend defaults to `http://localhost:3000`; the API defaults to `http://localhost:4000`. The API can start without a database URL, but it then uses non-persistent in-memory sample data. Restarting the process loses registrations, properties posted at runtime, enquiries and visits.
+The frontend defaults to `http://localhost:3000`; the API defaults to `http://localhost:4000`. Configure PostgreSQL before using data features. Without `DATABASE_URL`, the API remains available for health checks but returns HTTP 503 for data routes; it does not fall back to sample in-memory records.
 
 ## Environment
 
@@ -96,19 +92,20 @@ Copy-Item backend/.env.example backend/.env
 Copy-Item frontend/.env.example frontend/.env.local
 ```
 
-`backend/.env.example` documents the variables currently read by the API. `frontend/.env.example` documents the public API URL. Never put secrets in `NEXT_PUBLIC_*` variables. A `.env.example` file is safe to commit only while it contains placeholders, not actual credentials.
+Set a valid PostgreSQL `DATABASE_URL` in `backend/.env`. Configure `SUPER_ADMIN_EMAIL` and a unique `SUPER_ADMIN_PASSWORD` of at least 20 characters before bootstrapping the first admin. Email registration and password recovery require a Resend API key and verified sender (`EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `EMAIL_FROM`). Never put secrets in `NEXT_PUBLIC_*` variables or commit `.env` files.
 
 ## Database
 
-The Prisma schema is at [`backend/prisma/schema.prisma`](backend/prisma/schema.prisma). To validate or generate the Prisma client, set a placeholder or real connection URL in the shell first:
+The Prisma schema is at [`backend/prisma/schema.prisma`](backend/prisma/schema.prisma). After configuring `backend/.env`, initialize the database and create the first administrator:
 
 ```powershell
-$env:DATABASE_URL = "postgresql://user:password@localhost:5432/estate_marketplace"
-npx prisma validate
-npx prisma generate
+cd backend
+npm run prisma:generate
+npx prisma migrate deploy
+npm run prisma:seed
 ```
 
-The connection URL is required by Prisma schema validation but the commands above do not establish a database connection. No migration or seed file is currently present, and Express API handlers do not call Prisma. Do not treat the schema as active application persistence until these items are implemented and tested.
+`migrate deploy` applies the committed initial migration to the configured database. The seed command creates a super-admin only from the environment variables above; it never creates a built-in password. Keep those values private and rotate them through the owner’s operational process.
 
 ## Build and checks
 
@@ -119,16 +116,15 @@ npm run lint
 
 cd ../backend
 npm run build
-$env:DATABASE_URL = "postgresql://user:password@localhost:5432/estate_marketplace"
 npx prisma validate
 npx prisma generate
 ```
 
-There is no configured automated test script in either package. Record test outcomes only after running the corresponding command.
+There is no configured automated test suite yet. The API has not been exercised against a configured PostgreSQL instance in this workspace.
 
 ## API summary
 
-The API currently declares health, auth, properties, search suggestions, enquiries, visits, payment placeholder and admin dashboard routes. Exact methods and known limitations are in [API Documentation](documentation/API_DOCUMENTATION.md).
+The API includes health, authentication, property, search, favourite, comparison, enquiry, visit, notification, profile, contact, and admin routes. Payments remain explicit not-implemented responses. See [API Documentation](documentation/API_DOCUMENTATION.md) for route access and configuration details.
 
 ## Deployment
 

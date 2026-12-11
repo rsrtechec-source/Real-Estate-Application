@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowRight, Bath, BedDouble, ChevronLeft, ChevronRight, Heart, MapPin, Menu, Search, ShieldCheck, Square, X } from "lucide-react";
+import { ArrowDown, ArrowRight, Bath, BedDouble, Heart, MapPin, Menu, Search, ShieldCheck, Square, X } from "lucide-react";
+import { apiFetch } from "@/lib/api";
 
 type Property = {
-  id:string; slug:string; title:string; locality:string; city:string; bhk?:number;
+  id:string; slug:string; title:string; description:string; category:string; locality:string; city:string; state:string; bhk?:number;
   bathrooms?:number; carpetArea?:number; price:number; monthlyRent?:number;
-  transactionType:"SALE"|"RENT"; verified:boolean; images:string[];
+  transactionType:"SALE"|"RENT"|"LEASE"; verified:boolean; images:string[];
 };
 
 const projectGallery = [
@@ -45,22 +46,51 @@ function formatPrice(property:Property) {
 
 export default function Home() {
   const [properties,setProperties] = useState<Property[]>([]);
+  const [featuredProperty,setFeaturedProperty] = useState<Property|null>(null);
   const [tab,setTab] = useState("BUY");
   const [city,setCity] = useState("");
+  const [propertyType,setPropertyType] = useState("");
+  const [minPrice,setMinPrice] = useState("");
+  const [maxPrice,setMaxPrice] = useState("");
+  const [propertyError,setPropertyError] = useState("");
+  const [savedIds,setSavedIds] = useState<Set<string>>(new Set());
   const [menu,setMenu] = useState(false);
   const [scrolled,setScrolled] = useState(false);
-  const [galleryIndex,setGalleryIndex] = useState(0);
 
   useEffect(() => {
-    fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000"}/api/properties?limit=6`)
-      .then(r => r.json()).then(data => setProperties(data.data?.items ?? [])).catch(() => setProperties([]));
+    let active=true;
+    apiFetch("/api/properties?limit=6")
+      .then(async r=>{const data=await r.json();if(!active)return;if(r.ok)setProperties(data.data?.items??[]);else setPropertyError(data.error??"Property listings are unavailable.")})
+      .catch(()=>{if(active)setPropertyError("Unable to reach the property service.")});
+    apiFetch("/api/properties/featured?limit=1")
+      .then(async r=>{const data=await r.json();if(!active)return;if(r.ok)setFeaturedProperty(data.data?.[0]??null);else setPropertyError(data.error??"Featured listing is unavailable.")})
+      .catch(()=>{if(active)setPropertyError("Unable to reach the featured listings service.")});
+    if(localStorage.getItem("estatezen_token")){
+      apiFetch("/api/favourites").then(async r=>{if(!r.ok)return;const data=await r.json();if(active)setSavedIds(new Set((data.data??[]).map((p:Property)=>p.id)))}).catch(()=>{if(active)setPropertyError("Unable to load saved properties.")});
+    }
     const onScroll = () => setScrolled(window.scrollY > 40);
     window.addEventListener("scroll",onScroll);
-    const timer = window.setInterval(()=>setGalleryIndex(i=>(i+1)%projectGallery.length),6500);
-    return () => { window.removeEventListener("scroll",onScroll); window.clearInterval(timer); };
+    return () => { active=false;window.removeEventListener("scroll",onScroll); };
   },[]);
 
-  const searchUrl = `/search?${tab === "RENT" ? "transactionType=RENT" : "transactionType=SALE"}&city=${encodeURIComponent(city)}`;
+  const searchParams=new URLSearchParams();
+  searchParams.set("transactionType",tab==="RENT"?"RENT":"SALE");
+  if(city.trim())searchParams.set("city",city.trim());
+  const category=tab==="PG"?"PG":tab==="COMMERCIAL"?"Office Space":propertyType;
+  if(category)searchParams.set("category",category);
+  if(minPrice)searchParams.set("minPrice",minPrice);
+  if(maxPrice)searchParams.set("maxPrice",maxPrice);
+  const searchUrl = `/search?${searchParams.toString()}`;
+  const toggleSave=async(event:React.MouseEvent<HTMLButtonElement>,property:Property)=>{
+    event.preventDefault();event.stopPropagation();
+    const saved=savedIds.has(property.id);
+    try{
+      const response=await apiFetch(saved?`/api/favourites/${property.id}`:"/api/favourites",{method:saved?"DELETE":"POST",...(saved?{}:{headers:{"Content-Type":"application/json"},body:JSON.stringify({propertyId:property.id})})});
+      const data=await response.json();
+      if(!response.ok){setPropertyError(data.error??(response.status===401?"Sign in to save properties.":"Unable to update saved properties."));return}
+      setSavedIds(current=>{const next=new Set(current);if(saved)next.delete(property.id);else next.add(property.id);return next});
+    }catch{setPropertyError("Unable to reach the service. Please try again.")}
+  };
 
   return (
     <main className="elite-page">
@@ -97,8 +127,8 @@ export default function Home() {
             </div>
             <div className="search-fields">
               <label><span>City</span><input value={city} onChange={e=>setCity(e.target.value)} placeholder="Where do you want to live?" /></label>
-              <label><span>Property type</span><select><option>All properties</option><option>Apartment</option><option>Villa</option><option>Plot</option><option>Commercial</option></select></label>
-              <label><span>Budget</span><select><option>Any budget</option><option>Under ₹50 lakh</option><option>₹50 lakh – ₹1 crore</option><option>Above ₹1 crore</option></select></label>
+              <label><span>Property type</span><select value={propertyType} onChange={event=>setPropertyType(event.target.value)}><option value="">All properties</option><option value="Apartment">Apartment</option><option value="Villa">Villa</option><option value="Plot">Plot</option><option value="Office Space">Commercial</option></select></label>
+              <label><span>Budget</span><select defaultValue="" onChange={event=>{const [min,max]=event.target.value.split("-");setMinPrice(min??"");setMaxPrice(max??"")}}><option value="">Any budget</option><option value="0-5000000">Under ₹50 lakh</option><option value="5000000-10000000">₹50 lakh – ₹1 crore</option><option value="10000000-">Above ₹1 crore</option></select></label>
               <Link href={searchUrl} className="search-submit"><Search size={18}/> Explore Properties</Link>
             </div>
           </div>
@@ -113,12 +143,14 @@ export default function Home() {
             <Link href="/search" className="text-link">View all properties <ArrowRight size={16}/></Link>
           </div>
           <div className="property-track">
+            {propertyError&&!properties.length&&<p role="alert" className="rounded border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{propertyError}</p>}
+            {!propertyError&&!properties.length&&<p className="rounded border bg-white p-4 text-sm text-slate-600">No published properties are available yet.</p>}
             {properties.slice(0,4).map(property=>(
               <article className="luxury-property" key={property.id}>
                 <Link href={`/property/${property.slug}`} className="property-image">
-                  <img src={property.images[0]} alt={property.title}/>
+                  {property.images[0]?<img src={property.images[0]} alt={property.title}/>:<span className="grid h-full place-items-center bg-slate-100 text-sm text-slate-500">No property image</span>}
                   {property.verified&&<span className="verified"><ShieldCheck size={14}/> Verified</span>}
-                  <button className="wishlist" aria-label="Save property"><Heart size={17}/></button>
+                  <button type="button" onClick={event=>void toggleSave(event,property)} className="wishlist" aria-label={savedIds.has(property.id)?"Remove saved property":"Save property"} aria-pressed={savedIds.has(property.id)}><Heart size={17} fill={savedIds.has(property.id)?"currentColor":"none"}/></button>
                 </Link>
                 <div className="property-copy">
                   <p className="property-location"><MapPin size={14}/>{property.locality}, {property.city}</p>
@@ -136,25 +168,20 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="projects" className="project-feature">
+      {featuredProperty&&<section id="projects" className="project-feature">
         <div className="project-stage">
-          {projectGallery.map((image,index)=><img key={image} src={image} alt="" className={galleryIndex===index?"active":""}/>)}
+          {featuredProperty.images.length>0?<img src={featuredProperty.images[0]} alt={featuredProperty.title}/>:<div className="project-stage-shade"/>}
           <div className="project-stage-shade" />
-          <div className="project-controls">
-            <button onClick={()=>setGalleryIndex(index=>(index-1+projectGallery.length)%projectGallery.length)} aria-label="Previous project image"><ChevronLeft/></button>
-            <span>{String(galleryIndex+1).padStart(2,"0")} / {String(projectGallery.length).padStart(2,"0")}</span>
-            <button onClick={()=>setGalleryIndex(index=>(index+1)%projectGallery.length)} aria-label="Next project image"><ChevronRight/></button>
-          </div>
         </div>
         <div className="project-panel">
-          <p className="section-kicker">Signature Project</p>
-          <h2>AURELIA<br/><em>Residences</em></h2>
-          <p className="developer">By EstateHub Developers · Bengaluru</p>
-          <p className="project-description">A considered collection of residences shaped around light, landscape and effortless modern living.</p>
-          <div className="project-stats"><div><strong>₹2.85 Cr</strong><span>Starting price</span></div><div><strong>3 & 4 BHK</strong><span>Configurations</span></div><div><strong>2028</strong><span>Possession</span></div></div>
-          <div className="project-actions"><Link href="/property/garden-villa-whitefield-bengaluru" className="gold-button">Explore residence</Link><button className="outline-button" onClick={()=>window.print()}>Download brochure</button></div>
+          <p className="section-kicker">Featured Property</p>
+          <h2>{featuredProperty.title}</h2>
+          <p className="developer">{featuredProperty.locality}, {featuredProperty.city}{featuredProperty.state?`, ${featuredProperty.state}`:""}</p>
+          <p className="project-description">{featuredProperty.description}</p>
+          <div className="project-stats"><div><strong>{formatPrice(featuredProperty)}</strong><span>{featuredProperty.transactionType==="RENT"?"Monthly rent":"Asking price"}</span></div><div><strong>{featuredProperty.bhk?`${featuredProperty.bhk} BHK`:"—"}</strong><span>Configuration</span></div><div><strong>{featuredProperty.carpetArea?`${featuredProperty.carpetArea} sq.ft`:"—"}</strong><span>Carpet area</span></div></div>
+          <div className="project-actions"><Link href={`/property/${featuredProperty.slug}`} className="gold-button">Explore property</Link><Link href="/search?sort=newest" className="outline-button">View all listings</Link></div>
         </div>
-      </section>
+      </section>}
 
       <section className="category-section">
         <div className="elite-container">
@@ -185,7 +212,7 @@ export default function Home() {
 
       <section className="final-cta">
         <div><p className="section-kicker">Begin your search</p><h2>Your Next Chapter Starts<br/>With the <em>Right Address.</em></h2></div>
-        <div className="cta-actions"><Link href="/search" className="gold-button">Explore properties</Link><Link href="/post-property" className="light-button">List your property</Link><a href="mailto:hello@estatehub.example" className="text-button">Contact our team <ArrowRight size={16}/></a></div>
+        <div className="cta-actions"><Link href="/search" className="gold-button">Explore properties</Link><Link href="/post-property" className="light-button">List your property</Link><Link href="/contact" className="text-button">Contact our team <ArrowRight size={16}/></Link></div>
       </section>
 
       <footer className="elite-footer">
@@ -193,7 +220,7 @@ export default function Home() {
           <div><Link href="/" className="elite-logo footer-logo"><span className="logo-mark"><span>EH</span></span><span className="logo-copy"><strong>ESTATEHUB</strong><small>ELITE</small></span></Link><p>Exceptional properties, thoughtfully curated across India.</p></div>
           <div><strong>Discover</strong><Link href="/search?transactionType=SALE">Buy</Link><Link href="/search?transactionType=RENT">Rent</Link><Link href="/search?category=Office+Space">Commercial</Link><Link href="#projects">New Projects</Link></div>
           <div><strong>Company</strong><Link href="/dashboard">Dashboard</Link><Link href="/post-property">List Property</Link><Link href="/login">Login</Link><Link href="/register">Create account</Link></div>
-          <div><strong>Contact</strong><a href="mailto:hello@estatehub.example">hello@estatehub.example</a><a href="tel:+918000000000">+91 80000 00000</a><span>Mon–Sat, 9:00–18:00</span></div>
+          <div><strong>Contact</strong><Link href="/contact">Send us a message</Link><span>We’ll follow up using your preferred contact details.</span></div>
         </div>
         <div className="elite-container footer-bottom"><span>© 2026 EstateHub Elite</span><div><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link></div></div>
       </footer>

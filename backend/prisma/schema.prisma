@@ -12,6 +12,7 @@ enum Role {
   OWNER
   AGENT
   ADMIN
+  SUPER_ADMIN
 }
 
 enum ListingStatus {
@@ -24,11 +25,14 @@ enum ListingStatus {
   EXPIRED
   SOLD
   RENTED
+  UNAVAILABLE
+  ARCHIVED
 }
 
 enum TransactionType {
   SALE
   RENT
+  LEASE
 }
 
 enum Furnishing {
@@ -40,15 +44,18 @@ enum Furnishing {
 enum EnquiryStatus {
   NEW
   CONTACTED
+  FOLLOW_UP_REQUIRED
   INTERESTED
   VISIT_SCHEDULED
   CONVERTED
   CLOSED
+  REJECTED
 }
 
 enum VisitStatus {
   REQUESTED
   APPROVED
+  SCHEDULED
   RESCHEDULED
   COMPLETED
   CANCELLED
@@ -79,10 +86,32 @@ model User {
   agentProfile AgentProfile?
   properties Property[]
   favourites Favourite[]
+  comparisons PropertyComparison[]
   enquiries Enquiry[]
+  assignedEnquiries Enquiry[] @relation("EnquiryAssignee")
+  enquiryActivities EnquiryActivity[]
   visits PropertyVisit[]
   payments Payment[]
   notifications Notification[]
+  refreshSessions RefreshSession[]
+  passwordResetTokens PasswordResetToken[]
+  verificationTokens EmailVerificationToken[]
+  activityLogs ActivityLog[]
+  enquiryMessages EnquiryMessage[] @relation("EnquiryMessageSender")
+  assignedVisits PropertyVisit[] @relation("VisitAssignee")
+  subscriptions Subscription[]
+  propertyReports PropertyReport[] @relation("PropertyReporter")
+}
+
+model RefreshSession {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, expiresAt])
 }
 
 model UserProfile {
@@ -92,6 +121,28 @@ model UserProfile {
   bio String?
   address String?
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, expiresAt])
+}
+
+model EmailVerificationToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, expiresAt])
 }
 
 model AgentProfile {
@@ -108,7 +159,7 @@ model City {
   id String @id @default(cuid())
   name String @unique
   slug String @unique
-  state String
+  state String @default("")
   localities Locality[]
 }
 
@@ -146,6 +197,9 @@ model Property {
   totalFloors Int?
   parking Int @default(0)
   propertyAge Int?
+  plotArea Float?
+  negotiable Boolean @default(false)
+  possessionStatus String?
   status ListingStatus @default(DRAFT)
   verified Boolean @default(false)
   featured Boolean @default(false)
@@ -155,8 +209,11 @@ model Property {
   localityId String
   locality Locality @relation(fields: [localityId], references: [id])
   images PropertyImage[]
+  videos PropertyVideo[]
+  documents PropertyDocument[]
   amenities PropertyAmenity[]
   favourites Favourite[]
+  comparisons PropertyComparison[]
   enquiries Enquiry[]
   visits PropertyVisit[]
   reports PropertyReport[]
@@ -192,7 +249,36 @@ model PropertyImage {
   property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
 }
 
+model PropertyVideo {
+  id String @id @default(cuid())
+  propertyId String
+  url String
+  title String?
+  sortOrder Int @default(0)
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+}
+
+model PropertyDocument {
+  id String @id @default(cuid())
+  propertyId String
+  url String
+  fileName String
+  mimeType String
+  sizeBytes Int
+  createdAt DateTime @default(now())
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+}
+
 model Favourite {
+  userId String
+  propertyId String
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  @@id([userId, propertyId])
+}
+
+model PropertyComparison {
   userId String
   propertyId String
   createdAt DateTime @default(now())
@@ -204,14 +290,25 @@ model Favourite {
 model Enquiry {
   id String @id @default(cuid())
   propertyId String
-  userId String
+  userId String?
+  assignedToId String?
+  name String
+  email String?
+  phone String
   message String
+  preferredContactMethod String?
+  preferredContactTime String?
   status EnquiryStatus @default(NEW)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  assignedTo User? @relation("EnquiryAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
   messages EnquiryMessage[]
+  activities EnquiryActivity[]
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+  @@index([assignedToId, status])
 }
 
 model EnquiryMessage {
@@ -221,19 +318,38 @@ model EnquiryMessage {
   body String
   createdAt DateTime @default(now())
   enquiry Enquiry @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  sender User @relation("EnquiryMessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+}
+
+model EnquiryActivity {
+  id String @id @default(cuid())
+  enquiryId String
+  actorId String?
+  action String
+  note String?
+  createdAt DateTime @default(now())
+  enquiry Enquiry @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  @@index([enquiryId, createdAt])
 }
 
 model PropertyVisit {
   id String @id @default(cuid())
   propertyId String
   userId String
+  assignedToId String?
   date DateTime
   timeSlot String
   status VisitStatus @default(REQUESTED)
   notes String?
   createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
   property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignedTo User? @relation("VisitAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  @@index([propertyId, date, status])
+  @@index([userId, date])
+  @@index([assignedToId, date])
 }
 
 model Notification {
@@ -243,7 +359,9 @@ model Notification {
   body String
   read Boolean @default(false)
   createdAt DateTime @default(now())
+  readAt DateTime?
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, read, createdAt])
 }
 
 model SubscriptionPlan {
@@ -253,6 +371,7 @@ model SubscriptionPlan {
   durationDays Int
   features Json
   payments Payment[]
+  subscriptions Subscription[]
 }
 
 model Subscription {
@@ -262,6 +381,9 @@ model Subscription {
   startsAt DateTime @default(now())
   endsAt DateTime
   active Boolean @default(true)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  @@index([userId, active, endsAt])
 }
 
 model Payment {
@@ -286,4 +408,38 @@ model PropertyReport {
   resolved Boolean @default(false)
   createdAt DateTime @default(now())
   property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  reporter User @relation("PropertyReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  @@index([propertyId, resolved, createdAt])
+}
+
+model ActivityLog {
+  id String @id @default(cuid())
+  actorId String?
+  action String
+  entityType String
+  entityId String?
+  details Json?
+  createdAt DateTime @default(now())
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId, createdAt])
+}
+
+model ApplicationSetting {
+  key String @id
+  value Json
+  updatedAt DateTime @updatedAt
+}
+
+model ContactMessage {
+  id String @id @default(cuid())
+  name String
+  email String
+  phone String?
+  subject String?
+  message String
+  status String @default("NEW")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([status, createdAt])
 }
